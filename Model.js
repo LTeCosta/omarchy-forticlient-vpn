@@ -13,9 +13,9 @@ var NOT_FOUND_EXIT = 127
 var TUNNEL_PREFIX = "fctvpn"
 
 // The state of the VPN as `forticlient-cli vpn status` reports it, read from
-// the first line only: the lines after it name the profile, the gateway and
-// the user, and are never looked at. "connecting" covers FortiClient's
-// Connecting and Reconnecting; "Not Running" means no tunnel process runs.
+// its first line; vpnDetails reads the connection's lines after it.
+// "connecting" covers FortiClient's Connecting and Reconnecting; "Not
+// Running" means no tunnel process runs.
 function vpnStatus(output) {
   if (typeof output !== "string") return "unknown"
   var line = output.slice(0, 128).split("\n", 1)[0].trim()
@@ -32,9 +32,143 @@ function vpnStatus(output) {
 // { installed, status }. A missing or non-executable CLI means FortiClient is
 // not installed; a timeout or another failure leaves the status unknown.
 function statusRead(exitCode, output) {
-  if (exitCode === NOT_FOUND_EXIT || exitCode === NOT_EXECUTABLE_EXIT) return { installed: false, status: "unknown" }
-  if (exitCode !== 0) return { installed: true, status: "unknown" }
-  return { installed: true, status: vpnStatus(output) }
+  if (exitCode === NOT_FOUND_EXIT || exitCode === NOT_EXECUTABLE_EXIT) return { installed: false, status: "unknown", details: null }
+  if (exitCode !== 0) return { installed: true, status: "unknown", details: null }
+  var status = vpnStatus(output)
+  return { installed: true, status: status, details: status === "connected" ? vpnDetails(output) : null }
+}
+
+// The connection details FortiClient prints after "Status: Connected", one
+// "  <Label>: <value>" line each:
+//   VPN name, Username, IP, Sent bytes, Recv bytes, Duration (HH:MM:SS).
+// Each value is validated on its own; one that is missing or malformed is
+// null. Only the first of a repeated label counts, and the output is read
+// up to 4096 characters and 32 lines. Names are plain text: control
+// and bidirectional control characters are dropped and the length capped;
+// the panel shows them with
+// Text.PlainText.
+var MAX_TEXT = 64
+var DETAIL_KEYS = {
+  "VPN name": "name",
+  "Username": "user",
+  "IP": "ip",
+  "Sent bytes": "sentBytes",
+  "Recv bytes": "recvBytes",
+  "Duration": "durationSeconds"
+}
+
+function vpnDetails(output) {
+  if (vpnStatus(output) !== "connected") return null
+  var details = { name: null, user: null, ip: null, sentBytes: null, recvBytes: null, durationSeconds: null }
+  var seen = {}
+  var lines = output.slice(0, 4096).split("\n").slice(1, 33)
+  for (var i = 0; i < lines.length; i++) {
+    var match = /^[ \t]{0,8}([A-Za-z ]{1,16}): ?([^\n]*?)[ \t\r]*$/.exec(lines[i])
+    if (!match || !DETAIL_KEYS.hasOwnProperty(match[1])) continue
+    var key = DETAIL_KEYS[match[1]]
+    if (seen[key]) continue
+    seen[key] = true
+    var value = match[2]
+    if (key === "name" || key === "user") details[key] = plainText(value)
+    else if (key === "ip") details[key] = ipAddress(value)
+    else if (key === "durationSeconds") details[key] = durationSeconds(value)
+    else details[key] = byteCount(value)
+  }
+  return details
+}
+
+function plainText(value) {
+  if (typeof value !== "string") return null
+  var text = value.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, "").trim()
+  if (text === "") return null
+  return text.length > MAX_TEXT ? text.slice(0, MAX_TEXT - 1) + "…" : text
+}
+
+function ipAddress(value) {
+  if (typeof value !== "string") return null
+  var v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(value)
+  if (v4) {
+    for (var i = 1; i <= 4; i++) if (Number(v4[i]) > 255 || (v4[i].length > 1 && v4[i][0] === "0")) return null
+    return value
+  }
+  // IPv6: hex groups with at most one "::".
+  if (value.length > 39 || !/^[0-9A-Fa-f:]+$/.test(value) || value.indexOf(":") < 0) return null
+  var halves = value.split("::")
+  if (halves.length > 2) return null
+  var groups = []
+  for (var h = 0; h < halves.length; h++) {
+    if (halves[h] === "") continue
+    var parts = halves[h].split(":")
+    for (var j = 0; j < parts.length; j++) {
+      if (parts[j] === "" || parts[j].length > 4) return null
+      groups.push(parts[j])
+    }
+  }
+  if (halves.length === 1 ? groups.length !== 8 : groups.length > 7) return null
+  return value.toLowerCase()
+}
+
+function byteCount(value) {
+  if (typeof value !== "string" || !/^\d{1,15}$/.test(value)) return null
+  return Number(value)
+}
+
+function durationSeconds(value) {
+  var match = /^(\d{1,5}):([0-5]\d):([0-5]\d)$/.exec(typeof value === "string" ? value : "")
+  if (!match) return null
+  return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])
+}
+
+// The connection's duration now: the last read's, plus the whole seconds
+// since it, so the panel's clock ticks between reads.
+function durationNow(baseSeconds, readAtMs, nowMs) {
+  if (typeof baseSeconds !== "number" || !isFinite(baseSeconds) || baseSeconds < 0) return null
+  var since = Math.floor((Number(nowMs) - Number(readAtMs)) / 1000)
+  return baseSeconds + (isFinite(since) && since > 0 ? since : 0)
+}
+
+function pad2(n) { return (n < 10 ? "0" : "") + n }
+
+// HH:MM:SS, as FortiClient shows it; hours grow past two digits.
+function formatDuration(seconds) {
+  if (typeof seconds !== "number" || !isFinite(seconds) || seconds < 0) return ""
+  var s = Math.floor(seconds)
+  return pad2(Math.floor(s / 3600)) + ":" + pad2(Math.floor(s / 60) % 60) + ":" + pad2(s % 60)
+}
+
+// A byte count in FortiClient's units (powers of 1024, written B, KB, MB, GB,
+// TB): { amount, decimals, unit }, for I18n.formatNumber(amount, decimals).
+var BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"]
+
+function byteSize(bytes) {
+  if (typeof bytes !== "number" || !isFinite(bytes) || bytes < 0) return null
+  var amount = bytes
+  var unit = 0
+  while (amount >= 1024 && unit < BYTE_UNITS.length - 1) {
+    amount /= 1024
+    unit++
+  }
+  // 1023.96 KB rounds to 1024.0 KB: show it as 1.0 MB instead.
+  if (unit > 0 && Math.round(amount * 10) / 10 >= 1024 && unit < BYTE_UNITS.length - 1) {
+    amount /= 1024
+    unit++
+  }
+  return { amount: unit === 0 ? amount : Math.round(amount * 10) / 10, decimals: unit === 0 ? 0 : 1, unit: BYTE_UNITS[unit] }
+}
+
+// The details the panel lists, in FortiClient's order: { key, kind, value }
+// with kind text, duration or bytes; rows without a value are left out.
+function detailRows(details) {
+  if (!details) return []
+  var rows = [
+    { key: "detail.name", kind: "text", value: details.name },
+    { key: "detail.ip", kind: "text", value: details.ip },
+    { key: "detail.user", kind: "text", value: details.user },
+    { key: "detail.duration", kind: "duration", value: details.durationSeconds },
+    { key: "detail.received", kind: "bytes", value: details.recvBytes },
+    { key: "detail.sent", kind: "bytes", value: details.sentBytes }
+  ]
+  return rows.filter(function(row) { return row.value !== null && row.value !== undefined })
 }
 
 // Whether a line of `ip -o monitor link` reports a FortiClient tunnel device
@@ -105,15 +239,20 @@ function keyAction(text, modifiers) {
   return ""
 }
 
-var GLYPHS = {
-  connected: "\u{F099D}",
-  disconnected: "\u{F099C}",
-  busy: "\u{F11A3}",
-  unknown: "\u{F0499}",
-  missing: "\u{F099C}"
-}
+// One symbol (md-shield_lock) for every state; its tone tells them apart.
+var GLYPH = "\u{F099D}"
 
-function glyph(state) { return GLYPHS.hasOwnProperty(state) ? GLYPHS[state] : GLYPHS.unknown }
+function glyph() { return GLYPH }
+
+// How the symbol is drawn, in the theme's own colors: "full" in the bar's
+// foreground while connected, "pulse" (the foreground, fading in and out)
+// while connecting or disconnecting, "dim" (faded, as Omarchy's bar shows
+// inactive indicators) otherwise.
+function iconTone(state) {
+  if (state === "connected") return "full"
+  if (state === "busy") return "pulse"
+  return "dim"
+}
 
 // The catalog key that names a state, for the tooltip and the panel.
 function stateKey(state, disconnecting) {
@@ -131,8 +270,11 @@ function widgetVisible(state, showWhenDisconnected, panelOpen) {
 }
 
 // The IPC `status` answer: the state only, never profile data.
-function stateReport(installed, status, disconnecting, error) {
+// `details` and `durationSeconds` add the connection's duration and byte
+// counts; the VPN name, user and IP stay out of it.
+function stateReport(installed, status, disconnecting, error, details, durationSecondsNow) {
   var state = displayState(installed, status, disconnecting)
+  var connected = state === "connected" && !!details
   return {
     state: state,
     status: installed === false ? "unknown" : (status === "connected" || status === "disconnected" || status === "connecting" ? status : "unknown"),
@@ -140,7 +282,10 @@ function stateReport(installed, status, disconnecting, error) {
     disconnecting: disconnecting === true,
     canConnect: canConnect(state),
     canDisconnect: canDisconnect(state),
-    error: typeof error === "string" ? error : ""
+    error: typeof error === "string" ? error : "",
+    durationSeconds: connected && typeof durationSecondsNow === "number" ? durationSecondsNow : null,
+    sentBytes: connected && typeof details.sentBytes === "number" ? details.sentBytes : null,
+    recvBytes: connected && typeof details.recvBytes === "number" ? details.recvBytes : null
   }
 }
 

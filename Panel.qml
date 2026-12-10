@@ -40,6 +40,11 @@ Panel {
   readonly property bool canDisconnect: !!(service && service.canDisconnect)
   readonly property bool awaitingLogin: !!(service && service.awaitingLogin)
   readonly property string errorText: service && service.errorText ? String(service.errorText) : ""
+  readonly property var details: service && service.details && vpnState === "connected" ? service.details : null
+  readonly property real detailsAt: service ? Number(service.detailsAt) || 0 : 0
+  readonly property var detailRows: Model.detailRows(details)
+  // The panel's clock, ticking each second while it shows a duration.
+  property real nowMs: Date.now()
 
   readonly property bool panelOpen: opened || previewOpen
   // A host that hides its widgets until hovered reads this to keep the
@@ -48,14 +53,36 @@ Panel {
   readonly property bool showWhenDisconnected: setting("showWhenDisconnected", true) !== false
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
-  readonly property color dim: Qt.darker(foreground, 1.4)
+  // Secondary text: the foreground faded toward the panel's background, so it
+  // reads as secondary in light themes as well as dark ones.
+  readonly property color dim: Commons.Util.alpha(foreground, 0.6)
+  readonly property color barForeground: bar ? bar.barForeground : Commons.Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
-  readonly property string glyph: Model.glyph(vpnState)
+  readonly property string glyph: Model.glyph()
+  // One symbol in the theme's colors: the bar's foreground while connected,
+  // dimmed as Omarchy's bar shows inactive indicators (WidgetButton.dimmed)
+  // otherwise, and a slow fade of the foreground while connecting or
+  // disconnecting. Fading rather than darkening keeps it right in light
+  // themes too.
+  readonly property string iconTone: Model.iconTone(vpnState)
+  property real pulse: 1
+  readonly property color barIconColor: iconTone === "pulse" ? Commons.Util.alpha(barForeground, pulse) : barForeground
+  readonly property color heroIconColor: iconTone === "dim" ? Commons.Util.alpha(foreground, 0.45)
+    : (iconTone === "pulse" ? Commons.Util.alpha(foreground, pulse) : foreground)
   readonly property string stateText: strings.t(Model.stateKey(vpnState, disconnecting))
   readonly property string hintText: !ready ? strings.t("hint.service")
     : (awaitingLogin && vpnState !== "connected" ? strings.t("hint.login") : "")
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  function detailText(row) {
+    if (row.kind === "duration") return Model.formatDuration(Model.durationNow(row.value, detailsAt, nowMs))
+    if (row.kind === "bytes") {
+      const size = Model.byteSize(row.value)
+      return size ? Commons.I18n.formatNumber(size.amount, size.decimals) + " " + size.unit : ""
+    }
+    return String(row.value)
+  }
 
   function previewService(name) {
     var states = {
@@ -68,8 +95,12 @@ Panel {
     }
     var s = states.hasOwnProperty(name) ? states[name] : states.unknown
     var shown = Model.displayState(s.installed, s.status, s.disconnecting)
+    // Made-up values, for the look of the details only.
+    var sample = Model.vpnDetails("Status: Connected\n  VPN name: Example VPN\n  Username: jane.doe\n  IP: 10.0.0.12\n"
+      + "  Sent bytes: 9857665\n  Recv bytes: 205836704\n  Duration: 06:39:47\n")
     return {
       vpnState: shown, disconnecting: s.disconnecting, awaitingLogin: false,
+      details: s.status === "connected" ? sample : null, detailsAt: Date.now(),
       canConnect: Model.canConnect(shown), canDisconnect: Model.canDisconnect(shown),
       errorText: s.errorKey !== "" ? strings.t(s.errorKey) : "",
       openLogin: function() { return false }, disconnectVpn: function() { return false },
@@ -92,7 +123,11 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  onOpenedChanged: reportPanel()
+  onOpenedChanged: {
+    nowMs = Date.now()
+    reportPanel()
+  }
+  onDetailsAtChanged: nowMs = Date.now()
   onLiveServiceChanged: reportPanel()
   Component.onCompleted: {
     serviceListener = function(next) { root.linkedService = next }
@@ -104,15 +139,30 @@ Panel {
     if (liveService) liveService.forgetPanel(instanceKey)
   }
 
+  Timer {
+    interval: 1000
+    repeat: true
+    running: root.panelOpen && root.details !== null && root.details.durationSeconds !== null
+    onTriggered: root.nowMs = Date.now()
+  }
+
+  // The fade while connecting or disconnecting; none with animations off.
+  SequentialAnimation {
+    running: root.iconTone === "pulse" && root.visible && Style.duration(700) > 0
+    loops: Animation.Infinite
+    onRunningChanged: if (!running) root.pulse = 1
+    NumberAnimation { target: root; property: "pulse"; to: 0.4; duration: Style.duration(700); easing.type: Easing.OutCubic }
+    NumberAnimation { target: root; property: "pulse"; to: 1; duration: Style.duration(700); easing.type: Easing.OutCubic }
+  }
+
   BarIconButton {
     id: button
     anchors.fill: parent
     bar: root.bar
     text: root.glyph
+    foreground: root.barIconColor
+    dimmed: root.iconTone === "dim"
     tooltipText: strings.t("tooltip").arg(root.stateText)
-    active: root.vpnState === "connected"
-    activeColor: Commons.Color.accent
-    dimmed: root.vpnState === "unknown" || root.vpnState === "missing"
     // Only a left click acts, so only it gives press feedback.
     pressFeedbackButtons: Qt.LeftButton
     onPressed: function(buttonCode) { if (buttonCode === Qt.LeftButton) root.toggle() }
@@ -151,12 +201,11 @@ Panel {
           meta: root.stateText
           foreground: root.foreground
           fontFamily: root.fontFamily
-          iconOpacity: root.vpnState === "unknown" || root.vpnState === "missing" ? 0.55 : 1.0
           iconComponent: Component {
             Text {
               textFormat: Text.PlainText
               text: root.glyph
-              color: root.vpnState === "connected" ? Commons.Color.accent : root.foreground
+              color: root.heroIconColor
               font.family: root.fontFamily
               font.pixelSize: Style.font.display
             }
@@ -174,6 +223,54 @@ Panel {
           wrapMode: Text.WordWrap
         }
 
+        // The connection, as FortiClient's own window lists it.
+        Column {
+          id: detailList
+          visible: root.detailRows.length > 0
+          width: parent.width
+          spacing: Style.space(4)
+
+          PanelSeparator { foreground: root.foreground }
+
+          Repeater {
+            model: root.detailRows
+            delegate: Item {
+              id: detailRow
+              required property var modelData
+              width: detailList.width
+              implicitHeight: Math.max(label.implicitHeight, valueText.implicitHeight)
+
+              Text {
+                id: label
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, parent.width * 0.45)
+                textFormat: Text.PlainText
+                text: strings.t(detailRow.modelData.key)
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                elide: Text.ElideRight
+              }
+              Text {
+                id: valueText
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, parent.width - label.width - Style.space(12))
+                horizontalAlignment: Text.AlignRight
+                textFormat: Text.PlainText
+                text: root.detailText(detailRow.modelData)
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                elide: Text.ElideRight
+              }
+            }
+          }
+
+          PanelSeparator { foreground: root.foreground }
+        }
+
         Button {
           id: action
           visible: root.vpnState !== "missing"
@@ -186,7 +283,6 @@ Panel {
           hasCursor: available
           text: root.canDisconnect ? strings.t("action.disconnect")
             : (root.vpnState === "busy" ? root.stateText : strings.t("action.connect"))
-          iconText: Model.glyph(root.canDisconnect ? "disconnected" : (root.vpnState === "busy" ? "busy" : "connected"))
           foreground: root.foreground
           fontFamily: root.fontFamily
           onClicked: root.primaryAction()

@@ -68,6 +68,10 @@ ShellRoot {
   property var left: null
   property var right: null
 
+  // FortiClient's output while connected, with made-up values.
+  readonly property string connectedOutput: "Status: Connected\n  VPN name: private-profile\n  Username: someone@example.invalid\n"
+    + "  IP: 192.0.2.44\n  Sent bytes: 9857665\n  Recv bytes: 205836704\n  Duration: 06:39:47"
+
   function newService() { return serviceComponent.createObject(root, { cliPath: root.cliPath, guiPath: root.guiPath }) }
 
   function check(condition, message) {
@@ -195,16 +199,42 @@ ShellRoot {
     } },
 
     { name: "a tunnel device appears", run: function() {
-      root.setStatus("Status: Connected\n  VPN name: private-profile\n  Username: someone@example.invalid", function() {
+      root.setStatus(root.connectedOutput, function() {
         root.linkEvent("9: fctvpn0: <POINTOPOINT,MULTICAST,NOARP,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UNKNOWN", function() {
           root.waitFor(function() { return root.both("connected") }, 3000, "the event to bring a status read", function() {
             root.check(root.left.canDisconnect && !root.left.canConnect, "Disconnect is offered, Connect… is not")
+            var details = root.service.details
+            root.check(details && details.name === "private-profile" && details.user === "someone@example.invalid"
+              && details.ip === "192.0.2.44" && details.recvBytes === 205836704 && details.durationSeconds === 23987,
+              "the service keeps the connection's details")
             var text = root.ipc("status") || ""
-            root.check(text.indexOf("private-profile") < 0 && text.indexOf("someone") < 0, "no profile data leaves the service")
+            var state = {}
+            try { state = JSON.parse(text) } catch (error) {}
+            root.check(text.indexOf("private-profile") < 0 && text.indexOf("someone") < 0 && text.indexOf("192.0.2.44") < 0,
+              "the VPN name, user and IP never leave over IPC")
+            root.check(state.sentBytes === 9857665 && state.recvBytes === 205836704 && state.durationSeconds >= 23987,
+              "status reports the duration and byte counts (" + text + ")")
             root.next()
           })
         })
       })
+    } },
+
+    { name: "connection details", run: function() {
+      root.right.open()
+      var rows = root.right.detailRows
+      root.check(rows.length === 6 && root.left.detailRows.length === 6, "both widgets list six details")
+      var shown = rows.map(function(row) { return root.right.detailText(row) })
+      root.check(shown[0] === "private-profile" && shown[1] === "192.0.2.44" && shown[2] === "someone@example.invalid"
+        && shown[4] === "196.3 MB" && shown[5] === "9.4 MB", "the panel shows them as FortiClient does (" + shown.join(" | ") + ")")
+      var first = shown[3]
+      root.check(/^06:39:4\d$/.test(first), "the duration starts from the read (" + first + ")")
+      root.waitFor(function() { return root.right.detailText(root.right.detailRows[3]) !== first }, 2500,
+        "the duration to tick", function() {
+          root.check(true, "the duration ticks while the panel is open (" + root.right.detailText(root.right.detailRows[3]) + ")")
+          root.right.close()
+          root.next()
+        })
     } },
 
     { name: "other devices", run: function() {
@@ -227,6 +257,8 @@ ShellRoot {
         "both widgets show the disconnect under way")
       root.waitFor(function() { return root.both("disconnected") && !svc.disconnecting }, 5000, "the disconnect to finish", function() {
         root.check(svc.errorKey === "", "no error")
+        root.check(svc.details === null && root.right.detailRows.length === 0 && root.left.detailRows.length === 0,
+          "the details go with the connection")
         root.right.close()
         root.calls(function(text) {
           root.check(text.indexOf("cli vpn disconnect") >= 0, "the CLI was asked to disconnect")

@@ -13,7 +13,9 @@ import "ServiceLink.js" as ServiceLink
 // under a replacement bar, whose shell does not hand out plugin services.
 //
 // Status detection: `forticlient-cli vpn status` is the source of truth (it
-// answers in a few milliseconds and only its first line is read). What
+// answers in a few milliseconds). Its first line gives the state; while
+// connected, the lines after it give the details the panel lists (VPN name,
+// IP, user, duration, bytes), which stay in this service and the panel. What
 // triggers a read is cheap: `ip -o monitor link` waits on netlink and prints
 // a line when a network device changes, so an SSL VPN tunnel (a device named
 // fctvpn*) coming up or going away is read at once, without polling. A slow
@@ -33,6 +35,10 @@ Scope {
   property bool installed: true
   property string status: "unknown"
   property bool disconnecting: false
+  // The connection's details from the last read while connected (see
+  // Model.vpnDetails), else null, and when they were read (ms).
+  property var details: null
+  property real detailsAt: 0
   readonly property string vpnState: Model.displayState(installed, status, disconnecting)
   readonly property bool canConnect: live && !connecting && Model.canConnect(vpnState)
   readonly property bool canDisconnect: live && Model.canDisconnect(vpnState)
@@ -120,6 +126,8 @@ Scope {
     const read = Model.statusRead(exitCode, text)
     installed = read.installed
     status = read.status
+    details = read.details
+    detailsAt = Date.now()
     if (vpnState === "connected") loginTimer.stop()
     // A disconnect error is moot once the tunnel is down (FortiClient can
     // tear it down a moment after its CLI returned).
@@ -163,7 +171,10 @@ Scope {
   // hide and toggle through the bar, which also prefers an open panel to hide.
   function shellPanel(action) { Quickshell.execDetached(["omarchy-shell", "shell", action, pluginId]) }
 
-  function stateIpc() { return JSON.stringify(Model.stateReport(installed, status, disconnecting, errorKey)) }
+  function stateIpc() {
+    const duration = details ? Model.durationNow(details.durationSeconds, detailsAt, Date.now()) : null
+    return JSON.stringify(Model.stateReport(installed, status, disconnecting, errorKey, details, duration))
+  }
 
   // A newer service took over: this one stops its watch, timers and a
   // disconnect it was following, and leaves the IPC target to the new one.

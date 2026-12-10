@@ -15,5 +15,11 @@
   "error.cliMissing": "Could not disconnect: the FortiClient CLI is missing",
   "error.disconnectFailed": "Could not disconnect the VPN",
   "error.disconnectTimeout": "Disconnecting the VPN took too long",
-  "error.stillConnected": "The VPN is still connected"
+  "error.stillConnected": "The VPN is still connected",
+  "detail.name": "VPN name",
+  "detail.ip": "IP address",
+  "detail.user": "Username",
+  "detail.duration": "Duration",
+  "detail.received": "Bytes received",
+  "detail.sent": "Bytes sent"
 }
