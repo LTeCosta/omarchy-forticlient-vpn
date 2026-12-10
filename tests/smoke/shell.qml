@@ -173,11 +173,12 @@ ShellRoot {
   property var steps: [
     { name: "start", run: function() {
       root.service = root.newService()
+      root.check(root.ipc("status") !== null, "IPC answers as soon as the service is built")
       root.leftBar.target = root.service
       root.left = panelComponent.createObject(host, { bar: root.leftBar })
       root.right = panelComponent.createObject(host, { bar: root.replacementBar })
       var svc = root.service
-      root.waitFor(function() { return svc.status === "disconnected" && svc.ipcReady && svc.watching }, 5000,
+      root.waitFor(function() { return svc.status === "disconnected" && svc.watching }, 5000,
         "the service to read the status and start the watch", function() {
           root.check(root.left.shellService === svc && root.left.service === svc, "the left widget gets the service from its bar's shell")
           root.check(root.right.shellService === null && root.right.service === svc,
@@ -272,7 +273,18 @@ ShellRoot {
             root.left.close()
             root.calls(function(text) {
               root.check(root.count(text, "notify ") === 1, "with a panel open, the error shows there only")
-              root.fakeFlag("disconnect-stuck", false, function() { root.next() })
+              root.fakeFlag("disconnect-stuck", false, function() {
+                // FortiClient tears the tunnel down a moment after its CLI returned.
+                root.setStatus("Status: Disconnected", function() {
+                  root.linkEvent("Deleted 9: fctvpn0: <POINTOPOINT,MULTICAST,NOARP> mtu 1500", function() {
+                    root.waitFor(function() { return root.both("disconnected") && svc.errorKey === "" }, 3000,
+                      "the error to clear once the tunnel is down", function() {
+                        root.check(root.left.errorText === "", "the panel no longer says the VPN is still connected")
+                        root.next()
+                      })
+                  })
+                })
+              })
             })
           })
         })
@@ -280,8 +292,18 @@ ShellRoot {
     } },
 
     { name: "refused actions", run: function() {
-      var answer = root.ipc("connect")
-      root.check(answer === "unavailable: connected", "IPC connect while connected is refused (" + answer + ")")
+      root.setStatus("Status: Connected", function() {
+        root.service.refresh()
+        root.waitFor(function() { return root.both("connected") }, 3000, "the connected state", function() {
+          var answer = root.ipc("connect")
+          root.check(answer === "unavailable: connected", "IPC connect while connected is refused (" + answer + ")")
+          root.next()
+        })
+      })
+    } },
+
+    { name: "refused disconnect", run: function() {
+      var answer = ""
       root.setStatus("Status: Disconnected", function() {
         root.service.refresh()
         root.waitFor(function() { return root.both("disconnected") }, 3000, "the disconnected state", function() {
@@ -364,6 +386,58 @@ ShellRoot {
       })
     } },
 
+    { name: "an overlapping reload", run: function() {
+      var first = root.service
+      root.calls(function(before) {
+        var notices = root.count(before, "notify ")
+        root.setStatus("Status: Connected", function() {
+          first.refresh()
+          root.waitFor(function() { return first.vpnState === "connected" }, 3000, "the connected state", function() {
+            root.fakeFlag("disconnect-slow", true, function() {
+              first.disconnectVpn()
+              root.check(first.disconnecting, "the first service starts a slow disconnect")
+              // The reloaded plugin's service comes up before the old one is destroyed.
+              var second = root.newService()
+              root.service = second
+              root.leftBar.target = second
+              root.check(!first.live && second.live, "the new service is the live one")
+              root.check(!first.disconnecting, "the superseded service lets go of its disconnect")
+              root.check(root.handlers() === 1 && root.ipc("status") !== null, "one enabled IPC handler, answering at once")
+              var targets = IpcRegistry.handlers.filter(function(h) { return h && h.target === root.pluginId }).length
+              root.check(targets === 1, "the superseded service leaves its IPC target empty (" + targets + ")")
+              root.waitFor(function() { return !first.watching && second.watching }, 3000, "the old watch to stop", function() {
+                root.exec(["sh", "-c", "sleep 0.3; pgrep -cf \"^tail -n \\+1 -f $1\"", "sh", root.fakeDir + "/links"], function(count) {
+                  root.check(count.trim() === "1", "one ip monitor runs, the new service's (" + count.trim() + ")")
+                  // The slow disconnect ends (writing a disconnected status) while
+                  // the old service is still alive.
+                  root.holds(function() { return !first.disconnecting && first.errorKey === "" }, 2000,
+                    "the superseded service staying quiet", function() {
+                      root.linkEvent("Deleted 9: fctvpn0: <POINTOPOINT> mtu 1500", function() {
+                        root.waitFor(function() { return second.vpnState === "disconnected" && root.both("disconnected") }, 3000,
+                          "the new service to see the tunnel down", function() {
+                            root.check(second.errorKey === "" && first.errorKey === "", "no error from either service")
+                            root.calls(function(after) {
+                              root.check(root.count(after, "notify ") === notices, "no notification from the superseded service")
+                              root.fakeFlag("disconnect-slow", false, function() {
+                                first.destroy()
+                                root.waitFor(function() { return root.handlers() === 1 && root.right.service === second }, 3000,
+                                  "the widgets to stay with the new service", function() {
+                                    root.check(root.ipc("status") !== null, "IPC still answers after the old service is gone")
+                                    root.next()
+                                  })
+                              })
+                            })
+                          })
+                      })
+                    })
+                })
+              })
+            })
+          })
+        })
+      })
+    } },
+
     { name: "a reloaded service", run: function() {
       root.previous = root.service
       root.service = root.newService()
@@ -371,7 +445,7 @@ ShellRoot {
       root.leftBar.target = svc
       root.previous.destroy()
       root.waitFor(function() {
-        return root.left.service === svc && root.right.service === svc && svc.status === "disconnected" && svc.ipcReady
+        return root.left.service === svc && root.right.service === svc && svc.status === "disconnected"
           && svc.watching && root.handlers() === 1
       }, 5000, "both widgets to follow the new service", function() {
         root.check(Object.keys(svc.panels).length === 2, "both widgets reported to the new service")

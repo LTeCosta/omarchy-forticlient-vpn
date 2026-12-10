@@ -3,11 +3,13 @@
 # service and two bar widgets (two monitors) built on the installed Omarchy
 # shell kit, with a stand-in KeyboardPanel and stand-in bars, one of whose
 # shells has no plugin services (a replacement bar). It checks that both
-# widgets bind to the one service, that a tunnel device event brings a status
+# widgets bind to the one service and IPC answers at once, that a tunnel device event brings a status
 # read and another device's does not, disconnect (working, failing, leaving
 # the tunnel up) with its errors inline or as a notification, Connect… and
 # the closer poll during a login, a missing window program and CLI, the
-# routing of panel IPC through the shell, a reloaded service and the neutral
+# routing of panel IPC through the shell, a reload whose new service comes
+# up before the old one goes (one watch, one IPC target, the old service
+# dropping its disconnect quietly), a reloaded service and the neutral
 # state once it is gone.
 #
 # Everything runs in a temporary home against fakes: a FortiClient CLI that
@@ -48,7 +50,7 @@ cp "$here/smoke/KeyboardPanel.qml" "$config/Ui/KeyboardPanel.qml"
 
 # The fake CLI prints the status file. Disconnect writes a disconnected
 # status, unless disconnect-fails (exit 1) or disconnect-stuck (exit 0, the
-# tunnel stays up) exists.
+# tunnel stays up) exists; disconnect-slow makes it take a second.
 cat > "$fake/forticlient-cli" <<'SCRIPT'
 #!/usr/bin/env bash
 dir=$(dirname "$0")
@@ -56,6 +58,7 @@ printf 'cli %s\n' "$*" >> "$dir/calls"
 case "$*" in
   "vpn status") cat "$dir/status" ;;
   "vpn disconnect")
+    [[ -e $dir/disconnect-slow ]] && sleep 1
     [[ -e $dir/disconnect-fails ]] && { echo "error: failed" >&2; exit 1; }
     [[ -e $dir/disconnect-stuck ]] && exit 0
     printf 'Status: Disconnected\n' > "$dir/status" ;;

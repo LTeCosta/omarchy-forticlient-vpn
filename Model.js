@@ -85,6 +85,26 @@ function disconnectOutcome(exitCode, statusAfter) {
   return ""
 }
 
+// Whether a status read makes the error shown moot: a disconnect error once
+// the tunnel is down.
+var DISCONNECT_ERRORS = ["error.stillConnected", "error.disconnectFailed", "error.disconnectTimeout"]
+
+function errorResolved(errorKey, status) {
+  return status === "disconnected" && DISCONNECT_ERRORS.indexOf(errorKey) >= 0
+}
+
+// Qt.ControlModifier, Qt.AltModifier and Qt.MetaModifier: a key pressed
+// with any of them is another panel's or the compositor's shortcut.
+var SHORTCUT_MODIFIERS = 0x04000000 | 0x08000000 | 0x10000000
+
+// The panel action a typed key asks for: "connect", "disconnect" or "".
+function keyAction(text, modifiers) {
+  if ((Number(modifiers) & SHORTCUT_MODIFIERS) !== 0) return ""
+  if (text === "c" || text === "C") return "connect"
+  if (text === "d" || text === "D") return "disconnect"
+  return ""
+}
+
 var GLYPHS = {
   connected: "\u{F099D}",
   disconnected: "\u{F099C}",

@@ -57,6 +57,7 @@ test("tunnel device events from ip -o monitor link", () => {
   assert.equal(model.isTunnelEvent("Deleted 7: fctvpn0: <POINTOPOINT,MULTICAST,NOARP> mtu 1500"), true)
   assert.equal(model.isTunnelEvent("[LINK]7: fctvpn1a2b: <POINTOPOINT> mtu 1500"), true)
   assert.equal(model.isTunnelEvent("[LINK] Deleted 7: fctvpn0: <POINTOPOINT> mtu 1500"), true)
+  assert.equal(model.isTunnelEvent("7: fctvpn0@NONE: <POINTOPOINT,UP> mtu 1500"), true, "a device with a peer suffix")
   assert.equal(model.isTunnelEvent("3: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500"), false)
   assert.equal(model.isTunnelEvent("4: veth0@fctvpn0: <BROADCAST> mtu 1500"), false, "a peer name is not the device")
   assert.equal(model.isTunnelEvent("8: myfctvpn0: <UP> mtu 1500"), false)
@@ -102,8 +103,35 @@ test("the disconnect's outcome", () => {
   assert.equal(model.disconnectOutcome(0, "connected"), "error.stillConnected")
   assert.equal(model.disconnectOutcome(124, "connected"), "error.disconnectTimeout")
   assert.equal(model.disconnectOutcome(127, "unknown"), "error.cliMissing")
+  assert.equal(model.disconnectOutcome(126, "unknown"), "error.cliMissing")
   assert.equal(model.disconnectOutcome(1, "disconnected"), "error.disconnectFailed")
   assert.equal(model.disconnectOutcome(-1, "connected"), "error.disconnectFailed")
+})
+
+test("a disconnect error is moot once the tunnel is down", () => {
+  for (const key of ["error.stillConnected", "error.disconnectFailed", "error.disconnectTimeout"]) {
+    assert.equal(model.errorResolved(key, "disconnected"), true, key)
+    assert.equal(model.errorResolved(key, "connected"), false, key)
+    assert.equal(model.errorResolved(key, "unknown"), false, key)
+  }
+  assert.equal(model.errorResolved("error.guiMissing", "disconnected"), false)
+  assert.equal(model.errorResolved("error.cliMissing", "disconnected"), false)
+  assert.equal(model.errorResolved("", "disconnected"), false)
+})
+
+test("panel keys act only without shortcut modifiers", () => {
+  const shift = 0x02000000, control = 0x04000000, alt = 0x08000000, meta = 0x10000000
+  assert.equal(model.keyAction("c", 0), "connect")
+  assert.equal(model.keyAction("C", shift), "connect")
+  assert.equal(model.keyAction("d", 0), "disconnect")
+  assert.equal(model.keyAction("D", shift), "disconnect")
+  for (const modifier of [control, alt, meta, alt | shift]) {
+    assert.equal(model.keyAction("d", modifier), "", "d with " + modifier)
+    assert.equal(model.keyAction("c", modifier), "", "c with " + modifier)
+  }
+  assert.equal(model.keyAction("x", 0), "")
+  assert.equal(model.keyAction("", 0), "")
+  assert.equal(model.keyAction("d", undefined), "disconnect")
 })
 
 test("glyphs and state names", () => {
@@ -128,12 +156,25 @@ test("glyphs and state names", () => {
   assert.ok(catalog["error.guiMissing"] && catalog["hint.login"] && catalog["hint.service"])
 })
 
+test("every catalog has the English keys and placeholders", () => {
+  const dir = path.join(__dirname, "../i18n")
+  const english = JSON.parse(fs.readFileSync(path.join(dir, "en.json"), "utf8"))
+  for (const file of fs.readdirSync(dir).filter(name => name.endsWith(".json") && name !== "en.json")) {
+    const catalog = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"))
+    assert.deepEqual(Object.keys(catalog).sort(), Object.keys(english).sort(), file)
+    for (const key of Object.keys(english))
+      assert.equal(catalog[key].includes("%1"), english[key].includes("%1"), file + " " + key)
+  }
+})
+
 test("the widget hides without the CLI and, when asked, while disconnected", () => {
   assert.equal(model.widgetVisible("missing", true, false), false)
   assert.equal(model.widgetVisible("missing", true, true), true)
   assert.equal(model.widgetVisible("disconnected", true, false), true)
   assert.equal(model.widgetVisible("disconnected", false, false), false)
   assert.equal(model.widgetVisible("unknown", false, true), true)
+  assert.equal(model.widgetVisible("unknown", false, false), false)
+  assert.equal(model.widgetVisible("unknown", true, false), true)
   assert.equal(model.widgetVisible("connected", false, false), true)
   assert.equal(model.widgetVisible("busy", false, false), true)
 })

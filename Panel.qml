@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -114,6 +113,8 @@ Panel {
     active: root.vpnState === "connected"
     activeColor: Commons.Color.accent
     dimmed: root.vpnState === "unknown" || root.vpnState === "missing"
+    // Only a left click acts, so only it gives press feedback.
+    pressFeedbackButtons: Qt.LeftButton
     onPressed: function(buttonCode) { if (buttonCode === Qt.LeftButton) root.toggle() }
   }
 
@@ -133,9 +134,10 @@ Panel {
       onActivateRequested: function(_modifiers) { root.primaryAction() }
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
-      onTextKey: function(value, _modifiers) {
-        if (value === "c" || value === "C") root.connectVpn()
-        else if (value === "d" || value === "D") root.disconnectVpn()
+      onTextKey: function(value, modifiers) {
+        const action = Model.keyAction(value, modifiers)
+        if (action === "connect") root.connectVpn()
+        else if (action === "disconnect") root.disconnectVpn()
       }
 
       Column {
@@ -184,7 +186,7 @@ Panel {
           hasCursor: available
           text: root.canDisconnect ? strings.t("action.disconnect")
             : (root.vpnState === "busy" ? root.stateText : strings.t("action.connect"))
-          iconText: root.canDisconnect ? Model.glyph("disconnected") : Model.glyph("connected")
+          iconText: Model.glyph(root.canDisconnect ? "disconnected" : (root.vpnState === "busy" ? "busy" : "connected"))
           foreground: root.foreground
           fontFamily: root.fontFamily
           onClicked: root.primaryAction()

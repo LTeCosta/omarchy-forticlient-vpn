@@ -60,10 +60,6 @@ Scope {
   property bool connecting: false
   // The disconnect's exit code, waiting for the status read that follows it.
   property var disconnectCode: null
-  // A re-enabled plugin briefly overlaps its old service; register the IPC
-  // target only after the old one has released it.
-  property bool ipcReady: false
-
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   function refresh() {
@@ -111,23 +107,29 @@ Scope {
     return true
   }
 
+  // A superseded service drops its disconnect (linkChanged); what its
+  // command and reads report afterwards is the live service's to tell.
   function disconnectEnded(exitCode) {
+    if (!live) return
     disconnectCode = exitCode
     refresh()
   }
 
   function statusRead(exitCode, text) {
-    if (statusProc.running) return
-    var read = Model.statusRead(exitCode, text)
+    if (statusProc.running || !live) return
+    const read = Model.statusRead(exitCode, text)
     installed = read.installed
     status = read.status
     if (vpnState === "connected") loginTimer.stop()
+    // A disconnect error is moot once the tunnel is down (FortiClient can
+    // tear it down a moment after its CLI returned).
+    if (Model.errorResolved(errorKey, status)) clearError()
     if (refreshAgain) {
       refresh()
       return
     }
     if (disconnectCode !== null) {
-      var outcome = Model.disconnectOutcome(disconnectCode, status)
+      const outcome = Model.disconnectOutcome(disconnectCode, status)
       disconnectCode = null
       disconnecting = false
       if (outcome !== "") fail(outcome)
@@ -163,9 +165,25 @@ Scope {
 
   function stateIpc() { return JSON.stringify(Model.stateReport(installed, status, disconnecting, errorKey)) }
 
+  // A newer service took over: this one stops its watch, timers and a
+  // disconnect it was following, and leaves the IPC target to the new one.
   function linkChanged(next) {
     live = next === root
-    if (live) refresh()
+    if (live) {
+      refresh()
+      return
+    }
+    stopWatch()
+    disconnecting = false
+    disconnectCode = null
+    refreshAgain = false
+    loginTimer.stop()
+  }
+
+  function stopWatch() {
+    watchRetry.stop()
+    tunnelSettle.stop()
+    watchProc.running = false
   }
 
   Component.onCompleted: {
@@ -179,15 +197,10 @@ Scope {
     ServiceLink.unregister(root)
   }
 
-  Timer {
-    interval: 150
-    running: true
-    onTriggered: root.ipcReady = true
-  }
-
+  // ShellIpc enables only the first live handler for a target; a superseded
+  // service leaves its target empty, so the new one answers at once.
   ShellIpc {
-    enabled: root.ipcReady && root.live
-    target: root.pluginId
+    target: root.live ? root.pluginId : ""
     function status(): string { return root.stateIpc() }
     function connect(): string { return root.openLogin() ? "opening FortiClient" : "unavailable: " + root.vpnState }
     function disconnect(): string { return root.disconnectVpn() ? "disconnecting" : "unavailable: " + root.vpnState }
@@ -235,7 +248,7 @@ Scope {
   onLiveChanged: if (live && installed) watchProc.running = true
   onInstalledChanged: {
     if (installed && live && !watchProc.running) watchProc.running = true
-    else if (!installed) watchProc.running = false
+    else if (!installed) stopWatch()
   }
 
   Process {
