@@ -150,7 +150,7 @@ Scope {
     // An open panel shows the error inline; otherwise (an action from IPC,
     // or a panel closed meanwhile) a notification tells it.
     if (openPanels === 0)
-      Quickshell.execDetached(["omarchy-notification-send", "-g", Model.glyph("disconnected"), "-u", "normal",
+      Quickshell.execDetached(["omarchy-notification-send", "-g", Model.glyph(), "-u", "normal",
         strings.t("title"), strings.t(errorKey)])
   }
 

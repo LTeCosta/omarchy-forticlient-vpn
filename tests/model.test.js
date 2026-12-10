@@ -161,6 +161,21 @@ test("one symbol, told apart by its tone", () => {
   for (const state of ["disconnected", "unknown", "missing", "toString", "<b>"]) assert.equal(model.iconTone(state), "dim", state)
 })
 
+test("the symbol's opacity for each tone, with and without motion", () => {
+  assert.equal(model.iconAlpha("full", true, 0.4), 1)
+  assert.equal(model.iconAlpha("full", false, 0.4), 1)
+  assert.equal(model.iconAlpha("dim", true, 1), 0.45)
+  assert.equal(model.iconAlpha("dim", false, 1), 0.45)
+  assert.equal(model.iconAlpha("pulse", true, 0.4), 0.4)
+  assert.equal(model.iconAlpha("pulse", true, 2), 1)
+  assert.equal(model.iconAlpha("pulse", true, -1), 0)
+  assert.equal(model.iconAlpha("pulse", true, NaN), 1)
+  const steady = model.iconAlpha("pulse", false, 1)
+  assert.equal(steady, 0.7, "animations off: a steady level")
+  assert.ok(steady !== model.iconAlpha("full", false, 1) && steady !== model.iconAlpha("dim", false, 1),
+    "busy stays distinct from connected and from off")
+})
+
 test("state names", () => {
   assert.equal(model.stateKey("busy", true), "state.disconnecting")
   assert.equal(model.stateKey("busy", false), "state.connecting")

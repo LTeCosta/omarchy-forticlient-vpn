@@ -66,9 +66,12 @@ Panel {
   // themes too.
   readonly property string iconTone: Model.iconTone(vpnState)
   property real pulse: 1
-  readonly property color barIconColor: iconTone === "pulse" ? Commons.Util.alpha(barForeground, pulse) : barForeground
-  readonly property color heroIconColor: iconTone === "dim" ? Commons.Util.alpha(foreground, 0.45)
-    : (iconTone === "pulse" ? Commons.Util.alpha(foreground, pulse) : foreground)
+  // Animations off: busy holds a steady level instead of the fade.
+  readonly property bool motion: Style.duration(700) > 0
+  readonly property real iconAlpha: Model.iconAlpha(iconTone, motion, pulse)
+  // The bar fades "dim" itself (WidgetButton.dimmed); the other tones fade the color.
+  readonly property color barIconColor: iconTone === "dim" ? barForeground : Commons.Util.alpha(barForeground, iconAlpha)
+  readonly property color heroIconColor: Commons.Util.alpha(foreground, iconAlpha)
   readonly property string stateText: strings.t(Model.stateKey(vpnState, disconnecting))
   readonly property string hintText: !ready ? strings.t("hint.service")
     : (awaitingLogin && vpnState !== "connected" ? strings.t("hint.login") : "")
@@ -148,7 +151,7 @@ Panel {
 
   // The fade while connecting or disconnecting; none with animations off.
   SequentialAnimation {
-    running: root.iconTone === "pulse" && root.visible && Style.duration(700) > 0
+    running: root.iconTone === "pulse" && root.visible && root.motion
     loops: Animation.Infinite
     onRunningChanged: if (!running) root.pulse = 1
     NumberAnimation { target: root; property: "pulse"; to: 0.4; duration: Style.duration(700); easing.type: Easing.OutCubic }
@@ -237,6 +240,7 @@ Panel {
             delegate: Item {
               id: detailRow
               required property var modelData
+              objectName: "detail:" + modelData.key
               width: detailList.width
               implicitHeight: Math.max(label.implicitHeight, valueText.implicitHeight)
 
@@ -254,9 +258,10 @@ Panel {
               }
               Text {
                 id: valueText
+                objectName: "detailValue"
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(implicitWidth, parent.width - label.width - Style.space(12))
+                width: Math.max(0, Math.min(implicitWidth, parent.width - label.width - Style.space(12)))
                 horizontalAlignment: Text.AlignRight
                 textFormat: Text.PlainText
                 text: root.detailText(detailRow.modelData)

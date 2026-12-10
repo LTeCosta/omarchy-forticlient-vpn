@@ -72,6 +72,29 @@ ShellRoot {
   readonly property string connectedOutput: "Status: Connected\n  VPN name: private-profile\n  Username: someone@example.invalid\n"
     + "  IP: 192.0.2.44\n  Sent bytes: 9857665\n  Recv bytes: 205836704\n  Duration: 06:39:47"
 
+  // The text a widget's panel draws for a detail row, found through the
+  // Repeater's delegates (objectName "detail:<key>", value "detailValue").
+  function findItem(item, name) {
+    if (!item) return null
+    if (item.objectName === name) return item
+    var children = item.children || []
+    for (var i = 0; i < children.length; i++) {
+      var found = findItem(children[i], name)
+      if (found) return found
+    }
+    return null
+  }
+
+  function shownDetail(widget, key) {
+    var value = findItem(findItem(widget, "detail:" + key), "detailValue")
+    return value ? String(value.text) : ""
+  }
+
+  function clockSeconds(text) {
+    var match = /^(\d+):(\d\d):(\d\d)$/.exec(text || "")
+    return match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) : -1
+  }
+
   function newService() { return serviceComponent.createObject(root, { cliPath: root.cliPath, guiPath: root.guiPath }) }
 
   function check(condition, message) {
@@ -227,11 +250,14 @@ ShellRoot {
       var shown = rows.map(function(row) { return root.right.detailText(row) })
       root.check(shown[0] === "private-profile" && shown[1] === "192.0.2.44" && shown[2] === "someone@example.invalid"
         && shown[4] === "196.3 MB" && shown[5] === "9.4 MB", "the panel shows them as FortiClient does (" + shown.join(" | ") + ")")
-      var first = shown[3]
-      root.check(/^06:39:4\d$/.test(first), "the duration starts from the read (" + first + ")")
-      root.waitFor(function() { return root.right.detailText(root.right.detailRows[3]) !== first }, 2500,
+      // What the panel draws: the Repeater delegate's value text.
+      var first = root.shownDetail(root.right, "detail.duration")
+      var seconds = root.clockSeconds(first)
+      root.check(seconds >= 23987 && seconds <= 23987 + 60, "the duration starts from the read (" + first + ")")
+      root.check(root.shownDetail(root.right, "detail.received") === "196.3 MB", "the panel draws the byte count")
+      root.waitFor(function() { return root.clockSeconds(root.shownDetail(root.right, "detail.duration")) > seconds }, 2500,
         "the duration to tick", function() {
-          root.check(true, "the duration ticks while the panel is open (" + root.right.detailText(root.right.detailRows[3]) + ")")
+          root.check(true, "the drawn duration ticks while the panel is open (" + root.shownDetail(root.right, "detail.duration") + ")")
           root.right.close()
           root.next()
         })
@@ -255,6 +281,10 @@ ShellRoot {
       root.right.disconnectVpn()
       root.check(root.left.vpnState === "busy" && root.right.vpnState === "busy" && root.right.disconnecting,
         "both widgets show the disconnect under way")
+      Style.reduceMotion = true
+      root.check(!root.right.motion && root.right.iconAlpha === 0.7 && root.right.heroIconColor.a < 0.75
+        && root.right.heroIconColor.a > 0.65, "with animations off, busy holds a steady level (" + root.right.iconAlpha + ")")
+      Style.reduceMotion = false
       root.waitFor(function() { return root.both("disconnected") && !svc.disconnecting }, 5000, "the disconnect to finish", function() {
         root.check(svc.errorKey === "", "no error")
         root.check(svc.details === null && root.right.detailRows.length === 0 && root.left.detailRows.length === 0,

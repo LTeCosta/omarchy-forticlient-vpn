@@ -29,7 +29,8 @@ function vpnStatus(output) {
 }
 
 // The result of one `timeout <s> forticlient-cli vpn status` run:
-// { installed, status }. A missing or non-executable CLI means FortiClient is
+// { installed, status, details }, details as vpnDetails gives them while
+// connected and null otherwise. A missing or non-executable CLI means FortiClient is
 // not installed; a timeout or another failure leaves the status unknown.
 function statusRead(exitCode, output) {
   if (exitCode === NOT_FOUND_EXIT || exitCode === NOT_EXECUTABLE_EXIT) return { installed: false, status: "unknown", details: null }
@@ -252,6 +253,21 @@ function iconTone(state) {
   if (state === "connected") return "full"
   if (state === "busy") return "pulse"
   return "dim"
+}
+
+// The symbol's opacity for a tone: the bar's inactive fade for "dim", the
+// animated `pulse` level for "pulse" while motion is on, and with
+// animations off a steady level between the two, so busy still looks
+// neither connected nor off.
+var DIM_ALPHA = 0.45
+var STEADY_BUSY_ALPHA = 0.7
+
+function iconAlpha(tone, motion, pulse) {
+  if (tone === "full") return 1
+  if (tone !== "pulse") return DIM_ALPHA
+  if (motion !== true) return STEADY_BUSY_ALPHA
+  var level = Number(pulse)
+  return isFinite(level) ? Math.max(0, Math.min(1, level)) : 1
 }
 
 // The catalog key that names a state, for the tooltip and the panel.
