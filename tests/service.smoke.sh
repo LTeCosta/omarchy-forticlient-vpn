@@ -50,13 +50,16 @@ cp "$here/smoke/KeyboardPanel.qml" "$config/Ui/KeyboardPanel.qml"
 
 # The fake CLI prints the status file. Disconnect writes a disconnected
 # status, unless disconnect-fails (exit 1) or disconnect-stuck (exit 0, the
-# tunnel stays up) exists; disconnect-slow makes it take a second.
+# tunnel stays up) exists; disconnect-slow makes it take a second, and
+# status-slow makes a status read take a second and a half.
 cat > "$fake/forticlient-cli" <<'SCRIPT'
 #!/usr/bin/env bash
 dir=$(dirname "$0")
 printf 'cli %s\n' "$*" >> "$dir/calls"
 case "$*" in
-  "vpn status") cat "$dir/status" ;;
+  "vpn status")
+    [[ -e $dir/status-slow ]] && sleep 1.5
+    cat "$dir/status" ;;
   "vpn disconnect")
     [[ -e $dir/disconnect-slow ]] && sleep 1
     [[ -e $dir/disconnect-fails ]] && { echo "error: failed" >&2; exit 1; }

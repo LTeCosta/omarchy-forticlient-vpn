@@ -393,7 +393,11 @@ ShellRoot {
         root.setStatus("Status: Connected", function() {
           first.refresh()
           root.waitFor(function() { return first.vpnState === "connected" }, 3000, "the connected state", function() {
-            root.fakeFlag("disconnect-slow", true, function() {
+            root.fakeFlag("disconnect-slow", true, function() { root.fakeFlag("status-slow", true, function() {
+              // A slow status read and a slow disconnect are both in flight when
+              // the new service takes over; the read ends after the disconnect
+              // wrote a disconnected status.
+              first.refresh()
               first.disconnectVpn()
               root.check(first.disconnecting, "the first service starts a slow disconnect")
               // The reloaded plugin's service comes up before the old one is destroyed.
@@ -410,8 +414,11 @@ ShellRoot {
                   root.check(count.trim() === "1", "one ip monitor runs, the new service's (" + count.trim() + ")")
                   // The slow disconnect ends (writing a disconnected status) while
                   // the old service is still alive.
-                  root.holds(function() { return !first.disconnecting && first.errorKey === "" }, 2000,
-                    "the superseded service staying quiet", function() {
+                  root.holds(function() {
+                    return !first.disconnecting && first.disconnectCode === null && first.errorKey === ""
+                      && first.status === "connected"
+                  }, 2500, "the superseded service ignoring its disconnect's end and its last read", function() {
+                    root.fakeFlag("status-slow", false, function() {
                       root.linkEvent("Deleted 9: fctvpn0: <POINTOPOINT> mtu 1500", function() {
                         root.waitFor(function() { return second.vpnState === "disconnected" && root.both("disconnected") }, 3000,
                           "the new service to see the tunnel down", function() {
@@ -430,9 +437,10 @@ ShellRoot {
                           })
                       })
                     })
+                    })
                 })
               })
-            })
+            }) })
           })
         })
       })

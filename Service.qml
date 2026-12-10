@@ -280,7 +280,8 @@ Scope {
     id: watchProc
     command: ["ip", "-o", "monitor", "link"]
     stdout: SplitParser {
-      onRead: function(line) { if (Model.isTunnelEvent(line)) tunnelSettle.restart() }
+      // A line still buffered when the watch was stopped reads nothing.
+      onRead: function(line) { if (root.live && root.installed && Model.isTunnelEvent(line)) tunnelSettle.restart() }
     }
     onStarted: root.watching = true
     onRunningChanged: if (!running) {
