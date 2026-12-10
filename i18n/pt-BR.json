@@ -1,0 +1,19 @@
+{
+  "title": "FortiClient VPN",
+  "tooltip": "FortiClient VPN: %1",
+  "state.connected": "Conectada",
+  "state.disconnected": "Desconectada",
+  "state.connecting": "Conectando…",
+  "state.disconnecting": "Desconectando…",
+  "state.unknown": "Status desconhecido",
+  "state.missing": "O FortiClient não está instalado",
+  "action.connect": "Conectar…",
+  "action.disconnect": "Desconectar",
+  "hint.login": "Entre na janela do FortiClient.",
+  "hint.service": "Aguardando o serviço do plugin…",
+  "error.guiMissing": "Não foi possível abrir o FortiClient: o programa da janela não existe",
+  "error.cliMissing": "Não foi possível desconectar: a CLI do FortiClient não existe",
+  "error.disconnectFailed": "Não foi possível desconectar a VPN",
+  "error.disconnectTimeout": "A desconexão da VPN demorou demais",
+  "error.stillConnected": "A VPN continua conectada"
+}
